@@ -1,0 +1,40 @@
+version: 0.2
+
+phases:
+    pre_build:
+        commands:
+            - echo "=== PRE-BUILD PHASE ==="
+            - echo "Logging in to Amazon ECR..."
+            - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+            - echo "Logged in successfully!"
+            - echo "Setting image tag from commit SHA..."
+            - export IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-8)
+            - 'echo "Image tag: $IMAGE_TAG"'
+            - echo "Build started on $(date)"
+            - 'echo "Building commit: $CODEBUILD_RESOLVED_SOURCE_VERSION"'
+
+    build:
+        commands:
+            - echo "=== BUILD PHASE ==="
+            - echo "Building Docker image for linux/amd64 platform..."
+            - 'docker build --platform linux/amd64 -t $ECR_REPOSITORY_URI:$IMAGE_TAG -t $ECR_REPOSITORY_URI:latest .'
+            - echo "Docker image built successfully!"
+
+    post_build:
+        commands:
+            - echo "=== POST-BUILD PHASE ==="
+            - echo "Build completed on $(date)"
+            - echo "Pushing Docker images to ECR..."
+            - 'docker push $ECR_REPOSITORY_URI:$IMAGE_TAG'
+            - 'docker push $ECR_REPOSITORY_URI:latest'
+            - echo "Images pushed successfully!"
+            - 'echo "Updating Lambda function: $LAMBDA_FUNCTION_NAME to image $IMAGE_TAG"'
+            - 'aws lambda update-function-code --function-name $LAMBDA_FUNCTION_NAME --image-uri $ECR_REPOSITORY_URI:$IMAGE_TAG --region $AWS_REGION'
+            - echo "Waiting for Lambda update to complete..."
+            - aws lambda wait function-updated --function-name $LAMBDA_FUNCTION_NAME --region $AWS_REGION
+            - echo "✅ Deployment completed successfully!"
+            - 'echo "Lambda function $LAMBDA_FUNCTION_NAME is now running image $ECR_REPOSITORY_URI:$IMAGE_TAG"'
+
+artifacts:
+    files:
+        - '**/*'
